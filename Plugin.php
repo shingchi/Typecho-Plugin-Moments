@@ -1,0 +1,382 @@
+<?php
+
+namespace TypechoPlugin\Moments;
+
+use Typecho\Plugin\PluginInterface;
+use Typecho\Widget\Helper\Form;
+use Typecho\Widget\Helper\Form\Element\Text;
+use Typecho\Widget\Helper\Form\Element\Radio;
+use Typecho\Db;
+use Utils\Helper;
+
+if (!defined('__TYPECHO_ROOT_DIR__')) {
+    exit;
+}
+
+/**
+ * 动态、说说
+ *
+ * @package Moments
+ * @author shingchi
+ * @version 2.0.0
+ * @link https://github.com/shingchi/Typecho-Plugin-Moments
+ */
+class Plugin implements PluginInterface
+{
+    /**
+     * 激活插件方法,如果激活失败,直接抛出异常
+     */
+    public static function activate()
+    {
+        // 创建数据表
+        self::createTable();
+
+        // 添加路由
+        Helper::addRoute('moments', '/api/moments', Widget::class, 'dispatch');
+        Helper::addRoute('moment', '/api/moments/[mid]', Widget::class, 'dispatch');
+
+        // 添加动作处理器
+        Helper::addAction('moments-edit', Widget::class);
+
+        // 添加管理面板
+        Helper::addPanel(3, 'Moments/manage.php', '动态', '管理你的动态', 'administrator');
+
+        // 插件设置页面的js功能
+        \Typecho\Plugin::factory('admin/footer.php')->begin = __CLASS__ . '::footer';
+    }
+
+    /**
+     * 禁用插件方法,如果禁用失败,直接抛出异常
+     */
+    public static function deactivate()
+    {
+        // 删除管理面板
+        Helper::removePanel(3, 'Moments/manage.php');
+
+        // 删除动作
+        Helper::removeAction('moments-edit');
+
+        // 删除路由
+        Helper::removeRoute('moments');
+        Helper::removeRoute('moment');
+
+        // 删除数据表
+        self::dropTable();
+    }
+
+    /**
+     * 获取插件配置面板
+     *
+     * @param Form $form 配置面板
+     */
+    public static function config(Form $form)
+    {
+        /** API 远程提交 */
+        $isOpenApi = new Radio(
+            'isOpenApi',
+            ['1' => _t('打开'), '0' => _t('关闭')],
+            0,
+            _t('API 远程提交'),
+            _t('默认关闭, 如果只想后台提交动态, 请关闭此选项')
+        );
+        $form->addInput($isOpenApi);
+
+        // API 访问令牌
+        $token = new Text(
+            'token',
+            null,
+            '',
+            _t('API 访问令牌'),
+            _t('用于API接口认证的令牌, 建议使用 32 位以上的随机字符串, <span style="color:red">API 远程提交打开后，必须设置访问令牌.</span><br />
+            <button type="button" id="btn-generate" class="btn primary">生成 Token</button>
+            <button type="button" id="btn-copy" class="btn">复制</button>')
+        );
+        // $token->addRule('required', _t('API访问令牌不能为空'));
+        $form->addInput($token);
+
+        /** 每页动态数目 */
+        $pageSize = new Text(
+            'pageSize',
+            null,
+            '10',
+            _t('每页动态数目'),
+            _t('每页显示的动态数量, 默认 10')
+        );
+        $form->addInput($pageSize);
+
+        // 数据选项
+        $isDrop = new Radio(
+            'isDrop',
+            ['1' => _t('是'), '0' => _t('否')],
+            0,
+            _t('清空数据'),
+            _t('禁用插件时, 是否删除插件产生的所有数据. <br /><strong class="warning">操作不可逆，请谨慎选择!</strong>')
+        );
+        $form->addInput($isDrop);
+    }
+
+    /**
+     * 个人用户的配置面板
+     *
+     * @param Form $form
+     */
+    public static function personalConfig(Form $form)
+    {
+    }
+
+    /**
+     * 创建插件数据库表
+     *
+     * @return void
+     * @throws Db\Exception
+     */
+    private static function createTable()
+    {
+        $db = Db::get();
+        $prefix = $db->getPrefix();
+        $adapter = $db->getAdapterName();
+
+        // 根据数据库类型建表
+        try {
+            if (stripos($adapter, 'Sqlite') !== false) {
+                $db->query("CREATE TABLE IF NOT EXISTS `{$prefix}moments` (
+                    `mid`     INTEGER      NOT NULL PRIMARY KEY AUTOINCREMENT,
+                    `content` TEXT         NOT NULL,
+                    `created` INTEGER      NOT NULL DEFAULT 0,
+                    `uid`     INTEGER      NOT NULL DEFAULT 1,
+                    `topics`  VARCHAR(500) NOT NULL DEFAULT '',
+                    `status`  INTEGER      NOT NULL DEFAULT 1,
+                    `ip`      VARCHAR(45)  DEFAULT NULL,
+                )", Db::WRITE);
+                $db->query("CREATE INDEX IF NOT EXISTS {$prefix}moments_created ON {$prefix}moments (created)", Db::WRITE);
+                $db->query("CREATE INDEX IF NOT EXISTS {$prefix}moments_uid     ON {$prefix}moments (uid)",     Db::WRITE);
+            } else if (stripos($adapter, 'Pgsql') !== false) {
+                $db->query("CREATE TABLE IF NOT EXISTS {$prefix}moments (
+                    mid     SERIAL       NOT NULL,
+                    content TEXT         NOT NULL,
+                    created INTEGER      NOT NULL DEFAULT 0,
+                    uid     INTEGER      NOT NULL DEFAULT 1,
+                    topics  VARCHAR(500) NOT NULL DEFAULT '',
+                    status  SMALLINT     NOT NULL DEFAULT 1,
+                    ip      VARCHAR(45)  DEFAULT NULL,
+                    PRIMARY KEY (mid)
+                )", Db::WRITE);
+                $db->query("CREATE INDEX IF NOT EXISTS {$prefix}moments_created ON {$prefix}moments (created)", Db::WRITE);
+                $db->query("CREATE INDEX IF NOT EXISTS {$prefix}moments_uid     ON {$prefix}moments (uid)",     Db::WRITE);
+            } else {
+                // MySQL / MariaDB（默认）
+                $db->query("CREATE TABLE IF NOT EXISTS `{$prefix}moments` (
+                    `mid`     INT(10) UNSIGNED NOT NULL AUTO_INCREMENT,
+                    `content` TEXT             NOT NULL,
+                    `created` INT(10) UNSIGNED NOT NULL DEFAULT '0',
+                    `uid`     INT(10) UNSIGNED NOT NULL DEFAULT '1',
+                    `topics`  VARCHAR(500)     NOT NULL DEFAULT '',
+                    `status`  TINYINT(1)       NOT NULL DEFAULT 1,
+                    `ip`      VARCHAR(45)      DEFAULT NULL,
+                    PRIMARY KEY (`mid`),
+                    KEY `idx_created` (`created`),
+                    KEY `idx_uid`     (`uid`)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci", Db::WRITE);
+            }
+
+        } catch (Db\Exception $e) {
+            throw new Db\Exception('数据表创建失败：' . $e->getMessage());
+        }
+    }
+
+    /**
+     * 删除插件数据库表
+     *
+     * @return void
+     * @throws Db\Exception
+     */
+    private static function dropTable()
+    {
+        $options = Helper::options()->plugin('Moments');
+
+        // 如果配置为不删除数据表，则直接返回
+        if (!$options->isDrop) {
+            return;
+        }
+
+        $db = Db::get();
+        $prefix = $db->getPrefix();
+
+        try {
+            $db->query("DROP TABLE IF EXISTS {$prefix}moments;", Db::WRITE);
+        } catch (Db\Exception $e) {
+            throw new Db\Exception('数据表删除失败：' . $e->getMessage());
+        }
+    }
+
+    /**
+     * 后台插件配置页脚本
+     *
+     * @access public
+     * @return void
+     */
+    public static function footer()
+    {
+        $pathInfo = \Typecho\Request::getInstance()->getRequestUri();
+
+        if (strpos($pathInfo, 'options-plugin.php?config=Moments') !== false) {
+            echo <<<MOMENTS
+            <style>
+              .toast {
+                position: fixed;
+                top: 80px; left : 50%;
+                padding: 12px 20px;
+                background: #4CAF50;
+                color: white;
+                border-radius: 4px;
+                box-shadow: 0 3px 10px rgba(0,0,0,0.2);
+                opacity: 0;
+                transform: translate(-50%, -30px);
+                transition: all 0.4s ease;
+                z-index: 1000;
+              }
+              .toast.show { opacity: 1; transform: translate(-50%, 0); }
+              .toast.error { background: #f44336; }
+            </style>
+            <script>
+              // 安全生成token
+              function safeGenerateToken(tokenEl) {
+                try {
+                  if (isSecureContext() && crypto.randomUUID) {
+                    const token = crypto.randomUUID().replace(/-/g, '').substring(0, 32);
+                    tokenEl.value = token;
+                    showToast('✓ 成功生成 API 令牌');
+                    return;
+                  }
+                } catch (error) {
+                  console.error('生成UUID Token失败:', error);
+                }
+
+                try {
+                  const array = new Uint8Array(16); // 16字节 = 128位
+                  crypto.getRandomValues(array);
+                  const token = Array.from(array, byte =>
+                    byte.toString(16).padStart(2, '0')
+                  ).join('');
+                  tokenEl.value = token;
+                  showToast('✓ 成功生成 API 令牌');
+                  return;
+                } catch (error) {
+                  console.error('生成CryptoRandom Token失败:', error);
+                  showToast('❌ 生成 Token 失败，请手动填写', true);
+                }
+              }
+
+              // 生成token
+              document.getElementById('btn-generate').addEventListener('click', function() {
+                // 因为自定义id都导致label失效，所以不自定义id改用name来获取
+                const tokenEl = document.getElementsByName('token')[0];
+                safeGenerateToken(tokenEl);
+              });
+
+              // 复制token
+              document.getElementById('btn-copy').addEventListener('click', async () => {
+                const tokenEl = document.getElementsByName('token')[0];
+                await safeCopy(tokenEl);
+              });
+
+              // 安全复制
+              async function safeCopy(el) {
+                // 方法1：现代Clipboard API（HTTPS/localhost）
+                if (isSecureContext() && navigator.clipboard?.writeText) {
+                  const text = el.value;
+                  try {
+                    await navigator.clipboard.writeText(text);
+                    showToast('✓ 复制成功');
+                    return;
+                  } catch (error) {
+                    console.warn('Clipboard API 失败:', error);
+                  }
+                }
+
+                // 方法2：兼容方案（所有环境）
+                try {
+                  // 选中并复制
+                  el.select();
+                  // 兼容移动设备
+                  el.setSelectionRange(0, 99999);
+                  const success = document.execCommand('copy');
+
+                  if (success) {
+                    showToast('✓ 复制成功');
+                  } else {
+                    throw new Error('execCommand 复制失败');
+                  }
+                } catch (error) {
+                  console.error('备用方案失败:', error);
+                  showToast('❌ 复制失败，请手动复制', true);
+                }
+              }
+
+              // 显示提示
+              function showToast(message, isError = false) {
+                const toast = document.createElement('div');
+                toast.className = `toast \${isError ? 'error' : ''}`;
+                toast.textContent = message;
+                document.body.appendChild(toast);
+
+                // 动画显示
+                setTimeout(() => toast.classList.add('show'), 10);
+
+                // 1秒后自动移除
+                setTimeout(() => {
+                  toast.classList.remove('show');
+                  setTimeout(() => toast.remove(), 400);
+                }, 1000);
+              }
+
+              // 检测安全上下文
+              function isSecureContext() {
+                return window.isSecureContext ||
+                       location.protocol === 'https:' ||
+                       location.hostname === 'localhost' ||
+                       location.hostname === '127.0.0.1';
+              }
+            </script>
+
+            MOMENTS;
+        }
+    }
+
+    /**
+     * 前端输出动态列表
+     *
+     * @param string $dom 目标容器选择器
+     * @param array $config 配置参数
+     * @access public
+     * @return void
+     */
+    public static function output($dom = '#moments', $pageSize = null, $config = [])
+    {
+        $options = Helper::options();
+        $pageSize = $pageSize ?? $options->plugin('Moments')->pageSize;
+        $assets = $options->pluginUrl . '/Moments/assets';
+        $css = $config['css'] ?? $assets . '/moments.css?ver=' . $options->time;
+        $js = $config['js'] ?? $assets . '/moments.js?ver=' . $options->time;
+        unset($config['css']);
+        unset($config['js']);
+        $config = json_encode($config);
+
+        echo '<script src="' . $js . '"></script>';
+        echo <<<MOMENTS
+        <script>
+            let link = document.createElement('link');
+            link.href = '{$css}';
+            link.rel = 'stylesheet';
+            document.head.insertAdjacentElement('beforeend', link);
+
+            // 初始化应用
+            document.addEventListener('DOMContentLoaded', () => {
+                window.momentsApp = new MomentsApp('{$dom}', {$pageSize}, {$config});
+                momentsApp.init();
+            });
+        </script>
+
+        MOMENTS;
+    }
+}

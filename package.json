@@ -1,0 +1,25 @@
+{
+  "name": "moments",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "",
+  "main": "src/moments.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "build": "rollup -c",
+    "watch": "rollup -c --watch"
+  },
+  "keywords": [],
+  "author": "shingchi",
+  "license": "ISC",
+  "packageManager": "pnpm@10.5.1",
+  "devDependencies": {
+    "@rollup/plugin-commonjs": "^28.0.6",
+    "@rollup/plugin-node-resolve": "^16.0.1",
+    "rollup-plugin-postcss": "^4.0.2",
+    "rollup-plugin-terser": "^7.0.2"
+  },
+  "dependencies": {
+    "marked": "^16.0.0"
+  }
+}
