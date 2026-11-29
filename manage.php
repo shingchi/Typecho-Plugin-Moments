@@ -21,7 +21,7 @@ $moments = Widget::alloc();
 
                     <?php $moments->form()->render(); ?>
 
-                    <!-- Moments 图片上传区域：参考 Typecho file-upload.php -->
+                    <!-- Moments 图片上传区域：由 moments-upload.js 移动到当前编辑器下方 -->
                     <div id="upload-panel" class="p">
                         <div
                             id="moments-upload-area"

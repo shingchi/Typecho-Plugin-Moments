@@ -152,8 +152,8 @@ export default class MomentsApp {
 
       // 重置容器（如果是第一页）
       if (this.state.currentPage === 1) {
-          this.momentsContainer.innerHTML = '';
-          this.resetLoadMoreContainer();
+        this.momentsContainer.innerHTML = '';
+        this.resetLoadMoreContainer();
       }
 
       if (data.length === 0) {
@@ -283,52 +283,61 @@ export default class MomentsApp {
 
   // 自定义marked渲染器
   initMarkedRenderer() {
-    const renderer = {
-      link: (token) => {
-        // 解析网易云音乐
-        if (token.href.includes('music.163.com') && token.href.includes('id=')) {
-          const matchs = token.href.match(/(song|program)\?id=(\d+)/);
-          if (matchs && matchs[1] && matchs[2]) {
-            let type = matchs[1] === 'program' ? 3 : 2;
+    // 方法简写中 this 指向 marked 渲染器, 先保存应用实例
+    const renderer = new marked.Renderer();
+    const config = this.config;
 
-            return generateNeteaseMusicBox(type, matchs[2], this.config);
-          }
+    renderer.link = function (token) {
+      // 解析网易云音乐
+      if (token.href.includes('music.163.com') && token.href.includes('id=')) {
+        const matchs = token.href.match(/(song|program)\?id=(\d+)/);
+        if (matchs && matchs[1] && matchs[2]) {
+          let type = matchs[1] === 'program' ? 3 : 2;
+
+          return generateNeteaseMusicBox(type, matchs[2], config);
         }
-
-        // 解析bilibili
-        if (token.href.includes('bilibili.com/video/')) {
-          const matchs = token.href.match(/\/video\/((?:av[\d]{1,10})|(?:BV[\w]{10}))/);
-          if (matchs && matchs[1]) {
-            return generateBilibiliVideoBox(matchs[1]);
-          }
-        }
-
-        // 解析豆瓣
-        if (token.href.includes('douban.com')) {
-          const matchs = token.href.match(/https?:\/\/(book|music|movie)\.douban\.com\/subject\/(\d+)\/?/);
-          if (matchs && matchs[1] && matchs[2]) {
-            const metadata = token.text.split('|');
-            const defaultProxy = 'https://douban-proxy.deno.dev/?url=';
-            const doubanProxy = this.config.doubanProxy ?? defaultProxy;
-            const info = {
-                id: matchs[2],
-                type: matchs[1],
-                title: metadata[0],
-                author: metadata[4],
-                rating: metadata[1],
-                desc: metadata[2],
-                cover: metadata[3] ? `${doubanProxy}${metadata[3]}` : `${doubanProxy}https://img3.doubanio.com/view/subject/s/public/s${matchs[2]}.jpg`,
-                url: token.href,
-            };
-
-            return generateDoubanCard(info);
-          }
-        }
-
-        return `<a href="${token.href}" target="_blank">${token.text}</a>`;
       }
+
+      // 解析bilibili
+      if (token.href.includes('bilibili.com/video/')) {
+        const matchs = token.href.match(/\/video\/((?:av[\d]{1,10})|(?:BV[\w]{10}))/);
+        if (matchs && matchs[1]) {
+          return generateBilibiliVideoBox(matchs[1]);
+        }
+      }
+
+      // 解析豆瓣
+      if (token.href.includes('douban.com')) {
+        const matchs = token.href.match(/https?:\/\/(book|music|movie)\.douban\.com\/subject\/(\d+)\/?/);
+        if (matchs && matchs[1] && matchs[2]) {
+          const metadata = token.text.split('|');
+          const defaultProxy = 'https://douban-proxy.deno.dev/?url=';
+          const doubanProxy = config.doubanProxy ?? defaultProxy;
+          const info = {
+            id: matchs[2],
+            type: matchs[1],
+            title: metadata[0],
+            author: metadata[4],
+            rating: metadata[1],
+            desc: metadata[2],
+            cover: metadata[3] ? `${doubanProxy}${metadata[3]}` : `${doubanProxy}https://img3.doubanio.com/view/subject/s/public/s${matchs[2]}.jpg`,
+            url: token.href,
+          };
+
+          return generateDoubanCard(info);
+        }
+      }
+
+      // return `<a href="${token.href}" target="_blank">${token.text}</a>`;
+
+      // 渲染链接内部内联元素，支持图片嵌套链接。
+      const inner = token.tokens
+        ? this.parser.parseInline(token.tokens)
+        : token.text;
+
+      return `<a href="${token.href}" target="_blank" rel="noopener noreferrer">${inner}</a>`;
     };
 
-    marked.use({ renderer: renderer });
+    marked.use({ renderer });
   }
 }

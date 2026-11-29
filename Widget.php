@@ -269,42 +269,72 @@ class Widget extends TypechoWidget implements ActionInterface
      */
     public function updateMoment()
     {
-        if ($this->request->isJson()) {
+        $isJson = $this->request->isJson();
+
+        $hasMediaIds = false;
+        $mediaIds = [];
+
+        if ($isJson) {
+            // JSON 请求：动态 ID 单独获取。
             $mid = (int) $this->request->get('mid');
+
             $rows = $this->request->get('@json', []);
 
-            $mediaIds = $this->normalizeMediaIds(
-                $rows['media_ids'] ?? []
-            );
+            if (!is_array($rows)) {
+                throw new \InvalidArgumentException(
+                    _t('无效的动态更新数据')
+                );
+            }
 
-            unset($rows['media_ids']);
+            // 判断请求是否明确提交了附件列表。
+            $hasMediaIds = array_key_exists('media_ids', $rows);
+
+            if ($hasMediaIds) {
+                $mediaIds = $this->normalizeMediaIds(
+                    $rows['media_ids']
+                );
+            }
+
+            // 附件关联字段不能写入动态主表。
+            unset($rows['media_ids'], $rows['mid']);
+
+            // 过滤 NULL，避免覆盖数据库中的非空字段。
+            $rows = array_filter(
+                $rows,
+                static function ($value) {
+                    return $value !== null;
+                }
+            );
         } else {
+            /** 验证格式 */
             if (self::form()->validate()) {
                 $this->response->goBack();
             }
 
-            $rows = $this->request->from(
-                'mid',
-                'content',
-                'created',
-                'uid',
-                'status',
-                'ip'
-            );
+            $mid = (int) $this->request->get('mid');
 
-            $mid = (int) $rows['mid'];
-            unset($rows['mid']);
+            // 编辑表单只更新正文，不覆盖 created、uid、status、ip。
+            $rows = $this->request->from('content');
 
-            $mediaIds = $this->normalizeMediaIds(
-                $this->request->get('media_ids', '[]')
-            );
+            // 判断是否提交了附件列表。
+            $mediaIdsValue = $this->request->get('media_ids', null);
+
+            $hasMediaIds = $mediaIdsValue !== null;
+
+            if ($hasMediaIds) {
+                $mediaIds = $this->normalizeMediaIds(
+                    $mediaIdsValue
+                );
+            }
         }
 
         if ($mid <= 0) {
-            throw new \InvalidArgumentException(_t('无效的动态 ID'));
+            throw new \InvalidArgumentException(
+                _t('无效的动态 ID')
+            );
         }
 
-        // 先确认动态存在，避免产生无主关联。
+        // 确认动态存在。
         $moment = $this->db->fetchRow(
             $this->db->select('mid')
                 ->from('table.moments')
@@ -319,34 +349,48 @@ class Widget extends TypechoWidget implements ActionInterface
             ]);
         }
 
-        if (isset($rows['content'])) {
+        // 更新正文时同步处理链接和话题。
+        if (array_key_exists('content', $rows)) {
             $rows['content'] = Utils::convertToLinks(
                 Common::removeXSS($rows['content']),
                 '/moments?topic='
             );
 
-            $rows['topics'] = Utils::parseHashtags($rows['content']);
+            $rows['topics'] = Utils::parseHashtags(
+                $rows['content']
+            );
         }
 
-        $updateCount = 0;
+        $updated = false;
 
-        if ($rows && $this->db->query(
-            $this->db->update('table.moments')
-                ->rows($rows)
-                ->where('mid = ?', $mid)
-        )) {
-            $updateCount++;
-        }
-
-        // media_ids 是最终列表，直接同步关联。
-        $this->syncMomentMedia($mid, $mediaIds);
-
-        if (!$this->request->isAjax() && !$this->request->isJson()) {
-            Notice::alloc()->set(
-                _t('动态已经被更新'),
-                'success'
+        // 更新动态主表。
+        if ($rows) {
+            $this->db->query(
+                $this->db->update('table.moments')
+                    ->rows($rows)
+                    ->where('mid = ?', $mid)
             );
 
+            $updated = true;
+        }
+
+        // 只有明确提交了 media_ids，才同步附件关联。
+        if ($hasMediaIds) {
+            $this->syncMomentMedia($mid, $mediaIds);
+
+            $updated = true;
+        }
+
+        if (!$this->request->isAjax() && !$isJson) {
+            /** 提示信息 */
+            Notice::alloc()->set(
+                $updated
+                    ? _t('动态已经被更新')
+                    : _t('没有动态被更新'),
+                $updated ? 'success' : 'notice'
+            );
+
+            /** 转向原页 */
             $this->response->redirect(
                 Common::url(
                     'extending.php?panel=Moments/manage.php',
@@ -356,7 +400,9 @@ class Widget extends TypechoWidget implements ActionInterface
         } else {
             $this->response->throwJson([
                 'code' => 200,
-                'message' => _t('动态已经被更新')
+                'message' => $updated
+                    ? _t('动态已经被更新')
+                    : _t('没有动态被更新')
             ]);
         }
     }

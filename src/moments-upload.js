@@ -1,4 +1,3 @@
-
 (function ($) {
   'use strict';
 
@@ -73,6 +72,24 @@
       }
 
       return $(textarea).closest('form');
+    }
+
+    /**
+     * 将上传面板移动到当前编辑器下方。
+     *
+     * 上传面板只有一个实例，切换编辑器时只移动位置，
+     * 不重新创建元素，因此原有事件绑定不会丢失。
+     */
+    function moveUploadPanel(textarea) {
+      const textareaParagraph = $(textarea).closest('p');
+
+      if (textareaParagraph.length) {
+        // 放在正文输入框之后、保存按钮之前。
+        textareaParagraph.after(uploadPanel);
+      } else {
+        // 找不到正文段落时，放到当前表单末尾。
+        activeForm.append(uploadPanel);
+      }
     }
 
     /**
@@ -348,7 +365,6 @@
       const media = task.media;
       const item = task.element;
 
-      // 文件名：点击打开图片链接弹窗
       // 文件名：新窗口打开原图
       const name = document.createElement('a');
 
@@ -736,8 +752,13 @@
 
       loadingMedia = false;
 
+      // 将整个上传面板移动到当前编辑表单。
+      moveUploadPanel(textarea);
+
+      // 清空上一个编辑器的附件列表。
       clearMediaList();
 
+      // 编辑已有动态时加载历史附件。
       if (nextMid > 0) {
         loadExistingMedia(nextMid, mediaRequestVersion);
       }

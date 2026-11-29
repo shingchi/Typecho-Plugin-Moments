@@ -114,6 +114,16 @@ class Plugin implements PluginInterface
         );
         $form->addInput($thumbnailSize);
 
+        /** 豆瓣图片代理地址 */
+        $doubanProxy = new Text(
+            'doubanProxy',
+            null,
+            'https://douban-proxy.deno.dev/?url=',
+            _t('豆瓣图片代理地址'),
+            _t('用于加载豆瓣图书、音乐和电影封面图片。如：https://douban-proxy.deno.dev/?url=')
+        );
+        $form->addInput($doubanProxy);
+
         // 数据选项
         $isDrop = new Radio(
             'isDrop',
@@ -452,13 +462,22 @@ class Plugin implements PluginInterface
     public static function output($dom = '#moments', $pageSize = null, $config = [])
     {
         $options = Helper::options();
-        $pageSize = $pageSize ?? $options->plugin('Moments')->pageSize;
+        $pluginOptions = $options->plugin('Moments');
+
+        $pageSize = $pageSize ?? $pluginOptions->pageSize;
         $assets = $options->pluginUrl . '/Moments/assets';
+
         $css = $config['css'] ?? $assets . '/moments.css?ver=' . $options->time;
         $js = $config['js'] ?? $assets . '/moments.js?ver=' . $options->time;
-        unset($config['css']);
-        unset($config['js']);
-        $config = json_encode($config);
+
+        unset($config['css'], $config['js']);
+
+        // 使用插件配置中的豆瓣图片代理地址
+        $config['doubanProxy'] = $pluginOptions->doubanProxy;
+        $config = json_encode(
+            $config,
+            JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES
+        );
 
         echo '<script src="' . $js . '"></script>';
         echo <<<MOMENTS
