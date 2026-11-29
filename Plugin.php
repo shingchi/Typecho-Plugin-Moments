@@ -18,7 +18,7 @@ if (!defined('__TYPECHO_ROOT_DIR__')) {
  *
  * @package Moments
  * @author shingchi
- * @version 2.0.0
+ * @version 2.1.0
  * @link https://github.com/shingchi/Typecho-Plugin-Moments
  */
 class Plugin implements PluginInterface

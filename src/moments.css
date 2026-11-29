@@ -113,12 +113,12 @@
   left: 16px;
   width: 16px;
   height: 16px;
-  background-color: inherit;
+  background-color: var(--moment-card-bg);
   transform: rotate(45deg);
 }
-.moment-card:hover {
+/* .moment-card:hover {
   transform: translateY(-5px);
-}
+} */
 .moment-content h1,
 .moment-content h2,
 .moment-content h3,
