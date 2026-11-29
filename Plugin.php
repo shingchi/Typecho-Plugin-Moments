@@ -223,7 +223,6 @@ class Plugin implements PluginInterface
             $db->query("CREATE TABLE IF NOT EXISTS `{$prefix}moments_media` (
                 `id`        INTEGER       NOT NULL PRIMARY KEY AUTOINCREMENT,
                 `type`      VARCHAR(20)   NOT NULL DEFAULT 'image',
-                `provider`  VARCHAR(20)   NOT NULL,
                 `name`      VARCHAR(150)  NOT NULL,
                 `file_id`   VARCHAR(128)  DEFAULT NULL,
                 `url`       VARCHAR(1024) NOT NULL,
@@ -246,7 +245,6 @@ class Plugin implements PluginInterface
             $db->query("CREATE TABLE IF NOT EXISTS {$prefix}moments_media (
                 id        BIGSERIAL    NOT NULL,
                 type      VARCHAR(20)  NOT NULL DEFAULT 'image',
-                provider  VARCHAR(20)  NOT NULL,
                 name      VARCHAR(150) NOT NULL,
                 file_id   VARCHAR(128) DEFAULT NULL,
                 url       VARCHAR(1024) NOT NULL,
@@ -270,7 +268,6 @@ class Plugin implements PluginInterface
         $db->query("CREATE TABLE IF NOT EXISTS `{$prefix}moments_media` (
             `id`        BIGINT(20) UNSIGNED NOT NULL AUTO_INCREMENT,
             `type`      VARCHAR(20)          NOT NULL DEFAULT 'image',
-            `provider`  VARCHAR(20)          NOT NULL,
             `name`      VARCHAR(150)         NOT NULL,
             `file_id`   VARCHAR(128)         DEFAULT NULL,
             `url`       VARCHAR(1024)        NOT NULL,

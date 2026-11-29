@@ -982,7 +982,6 @@ class Widget extends TypechoWidget implements ActionInterface
                 'data' => [
                     'id' => (int) $mediaId,
                     'type' => $media['type'],
-                    'provider' => $media['provider'],
                     'name' => $media['name'],
                     'url' => $media['url'],
                     'mime' => $media['mime'],
@@ -1053,7 +1052,6 @@ class Widget extends TypechoWidget implements ActionInterface
                 $this->db->select(
                     'id',
                     'type',
-                    'provider',
                     'name',
                     'file_id',
                     'url',
@@ -1073,7 +1071,6 @@ class Widget extends TypechoWidget implements ActionInterface
             $mediaList[] = [
                 'id' => (int) $media['id'],
                 'type' => $media['type'],
-                'provider' => $media['provider'],
                 'name' => $media['name'],
                 'file_id' => $media['file_id'],
                 'url' => $media['url'],

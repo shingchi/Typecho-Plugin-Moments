@@ -57,7 +57,6 @@ final class TypechoUploadStorage implements ImageStorageInterface
 
             return [
                 'type' => 'image',
-                'provider' => 'imagekit',
                 'name' => (string) $result['name'],
                 'file_id' => (string) $result['fileid'],
                 'url' => (string) $result['url'],
@@ -78,7 +77,6 @@ final class TypechoUploadStorage implements ImageStorageInterface
 
         return [
             'type' => 'image',
-            'provider' => 'local',
             'name' => (string) $result['name'],
             'file_id' => null,
             'url' => Common::url($result['path'], $baseUrl),

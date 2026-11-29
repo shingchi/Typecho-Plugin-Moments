@@ -253,7 +253,7 @@
      */
     function getThumbnailUrl(media) {
       if (
-        media.provider === 'imagekit' &&
+        media.file_id &&
         media.url
       ) {
         const separator = media.url.indexOf('?') === -1
@@ -519,7 +519,6 @@
 
       item.dataset.mediaId = String(media.id);
       item.dataset.url = media.url;
-      item.dataset.provider = media.provider || '';
       item.dataset.mime = media.mime || '';
     }
 
@@ -564,7 +563,6 @@
       const media = {
         id: Number(data.id),
         type: data.type || 'image',
-        provider: data.provider || 'local',
         name: String(data.name || ''),
         file_id: data.file_id || null,
         url: String(data.url || ''),
