@@ -104,6 +104,16 @@ class Plugin implements PluginInterface
         );
         $form->addInput($pageSize);
 
+        /** 缩略图大小 */
+        $thumbnailSize = new Text(
+            'thumbnailSize',
+            null,
+            '500',
+            _t('缩略图宽度'),
+            _t('缩略图宽度, 默认 500 px')
+        );
+        $form->addInput($thumbnailSize);
+
         // 数据选项
         $isDrop = new Radio(
             'isDrop',
@@ -179,9 +189,94 @@ class Plugin implements PluginInterface
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci", Db::WRITE);
             }
 
+            // 创建图片媒体表及动态关联表
+            self::createMediaTables($db, $prefix, $adapter);
         } catch (Db\Exception $e) {
             throw new Db\Exception('数据表创建失败：' . $e->getMessage());
         }
+    }
+
+    /**
+     * 创建动态图片媒体表及关联表
+     *
+     * 图片文件由本地存储或 ImageKitUploader 管理；本表只记录媒体元数据。
+     * 不建立外键，避免影响 Typecho 现有数据表和跨数据库兼容性。
+     *
+     * @param Db\Adapter $db
+     * @param string $prefix
+     * @param string $adapter
+     * @return void
+     */
+    private static function createMediaTables($db, $prefix, $adapter)
+    {
+        if (stripos($adapter, 'Sqlite') !== false) {
+            $db->query("CREATE TABLE IF NOT EXISTS `{$prefix}moments_media` (
+                `id`        INTEGER       NOT NULL PRIMARY KEY AUTOINCREMENT,
+                `type`      VARCHAR(20)   NOT NULL DEFAULT 'image',
+                `provider`  VARCHAR(20)   NOT NULL,
+                `name`      VARCHAR(150)  NOT NULL,
+                `file_id`   VARCHAR(128)  DEFAULT NULL,
+                `url`       VARCHAR(1024) NOT NULL,
+                `path`      VARCHAR(512)  DEFAULT NULL,
+                `mime`      VARCHAR(100)  NOT NULL,
+                `size`      BIGINT        NOT NULL DEFAULT 0,
+                `created`   INTEGER       NOT NULL DEFAULT 0
+            )", Db::WRITE);
+            $db->query("CREATE INDEX IF NOT EXISTS `{$prefix}moments_media_created` ON `{$prefix}moments_media` (`created`)", Db::WRITE);
+            $db->query("CREATE TABLE IF NOT EXISTS `{$prefix}moments_media_rel` (
+                `mid`       INTEGER NOT NULL,
+                `media_id`  INTEGER NOT NULL,
+                PRIMARY KEY (`mid`, `media_id`)
+            )", Db::WRITE);
+            $db->query("CREATE INDEX IF NOT EXISTS `{$prefix}moments_media_rel_media` ON `{$prefix}moments_media_rel` (`media_id`)", Db::WRITE);
+            return;
+        }
+
+        if (stripos($adapter, 'Pgsql') !== false) {
+            $db->query("CREATE TABLE IF NOT EXISTS {$prefix}moments_media (
+                id        BIGSERIAL    NOT NULL,
+                type      VARCHAR(20)  NOT NULL DEFAULT 'image',
+                provider  VARCHAR(20)  NOT NULL,
+                name      VARCHAR(150) NOT NULL,
+                file_id   VARCHAR(128) DEFAULT NULL,
+                url       VARCHAR(1024) NOT NULL,
+                path      VARCHAR(512) DEFAULT NULL,
+                mime      VARCHAR(100) NOT NULL,
+                size      BIGINT       NOT NULL DEFAULT 0,
+                created   INTEGER      NOT NULL DEFAULT 0,
+                PRIMARY KEY (id)
+            )", Db::WRITE);
+            $db->query("CREATE INDEX IF NOT EXISTS {$prefix}moments_media_created ON {$prefix}moments_media (created)", Db::WRITE);
+            $db->query("CREATE TABLE IF NOT EXISTS {$prefix}moments_media_rel (
+                mid       INTEGER NOT NULL,
+                media_id  BIGINT  NOT NULL,
+                PRIMARY KEY (mid, media_id)
+            )", Db::WRITE);
+            $db->query("CREATE INDEX IF NOT EXISTS {$prefix}moments_media_rel_media ON {$prefix}moments_media_rel (media_id)", Db::WRITE);
+            return;
+        }
+
+        // MySQL / MariaDB
+        $db->query("CREATE TABLE IF NOT EXISTS `{$prefix}moments_media` (
+            `id`        BIGINT(20) UNSIGNED NOT NULL AUTO_INCREMENT,
+            `type`      VARCHAR(20)          NOT NULL DEFAULT 'image',
+            `provider`  VARCHAR(20)          NOT NULL,
+            `name`      VARCHAR(150)         NOT NULL,
+            `file_id`   VARCHAR(128)         DEFAULT NULL,
+            `url`       VARCHAR(1024)        NOT NULL,
+            `path`      VARCHAR(512)         DEFAULT NULL,
+            `mime`      VARCHAR(100)         NOT NULL,
+            `size`      BIGINT(20)           NOT NULL DEFAULT 0,
+            `created`   INT(10) UNSIGNED     NOT NULL DEFAULT 0,
+            PRIMARY KEY (`id`),
+            KEY `idx_created` (`created`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci", Db::WRITE);
+        $db->query("CREATE TABLE IF NOT EXISTS `{$prefix}moments_media_rel` (
+            `mid`       INT(10) UNSIGNED    NOT NULL,
+            `media_id`  BIGINT(20) UNSIGNED NOT NULL,
+            PRIMARY KEY (`mid`, `media_id`),
+            KEY `idx_media_id` (`media_id`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci", Db::WRITE);
     }
 
     /**
@@ -203,6 +298,9 @@ class Plugin implements PluginInterface
         $prefix = $db->getPrefix();
 
         try {
+            // 先删除关联表，再删除媒体表，最后删除动态主表
+            $db->query("DROP TABLE IF EXISTS {$prefix}moments_media_rel;", Db::WRITE);
+            $db->query("DROP TABLE IF EXISTS {$prefix}moments_media;", Db::WRITE);
             $db->query("DROP TABLE IF EXISTS {$prefix}moments;", Db::WRITE);
         } catch (Db\Exception $e) {
             throw new Db\Exception('数据表删除失败：' . $e->getMessage());

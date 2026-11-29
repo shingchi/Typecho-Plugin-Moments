@@ -187,7 +187,6 @@ class Widget extends TypechoWidget implements ActionInterface
     public function insertMoment()
     {
         if ($this->request->isJson()) {
-            // 请求头要添加 Content-Type: application/json 才能取到 body 的传值
             $moment = $this->request->get('@json', []);
 
             if (empty($moment['content'])) {
@@ -197,33 +196,63 @@ class Widget extends TypechoWidget implements ActionInterface
                 ]);
             }
 
+            // 取出媒体 ID，不能将它写入 moments 表。
+            $mediaIds = $this->normalizeMediaIds($moment['media_ids'] ?? []);
+            unset($moment['media_ids']);
+
             $moment['uid'] = $moment['uid'] ?? 1;
         } else {
-            /** 验证格式 */
             if (self::form()->validate()) {
                 $this->response->goBack();
             }
 
-            $moment = $this->request->from('content', 'created', 'uid', 'status', 'ip');
+            $moment = $this->request->from(
+                'content',
+                'created',
+                'uid',
+                'status',
+                'ip'
+            );
+
+            $mediaIds = $this->normalizeMediaIds(
+                $this->request->get('media_ids', '[]')
+            );
+
             $moment['uid'] = $moment['uid'] ?? $this->user->uid;
         }
 
-        $moment['content'] = Utils::convertToLinks(Common::removeXSS($moment['content']), '/moments?topic=');
+        $moment['content'] = Utils::convertToLinks(
+            Common::removeXSS($moment['content']),
+            '/moments?topic='
+        );
+
         $moment['created'] = $moment['created'] ?? $this->options->time;
         $moment['topics'] = Utils::parseHashtags($moment['content']);
         $moment['status'] = $moment['status'] ?? 1;
         $moment['ip'] = $moment['ip'] ?? $this->request->getIp();
 
-        /** 插入数据 */
-        $moment['mid'] = $this->db->query($this->db->insert('table.moments')->rows($moment));
+        // 插入动态，取得新生成的 mid。
+        $moment['mid'] = $this->db->query(
+            $this->db->insert('table.moments')->rows($moment)
+        );
+
+        if (!$moment['mid']) {
+            throw new \RuntimeException(_t('动态发布失败'));
+        }
+
+        // 动态创建成功后，再建立媒体关联。
+        $this->syncMomentMedia((int) $moment['mid'], $mediaIds);
 
         if (!$this->request->isAjax() && !$this->request->isJson()) {
-            /** 设置高亮 */
             Notice::alloc()->highlight('moment-' . $moment['mid']);
-            /** 提示信息 */
             Notice::alloc()->set(_t('动态已经被增加'), 'success');
-            /** 转向原页 */
-            $this->response->redirect(Common::url('extending.php?panel=Moments/manage.php', $this->options->adminUrl));
+
+            $this->response->redirect(
+                Common::url(
+                    'extending.php?panel=Moments/manage.php',
+                    $this->options->adminUrl
+                )
+            );
         } else {
             $this->response->throwJson([
                 'code' => 200,
@@ -241,73 +270,270 @@ class Widget extends TypechoWidget implements ActionInterface
     public function updateMoment()
     {
         if ($this->request->isJson()) {
-            $mid = $this->request->get('mid');
+            $mid = (int) $this->request->get('mid');
             $rows = $this->request->get('@json', []);
+
+            $mediaIds = $this->normalizeMediaIds(
+                $rows['media_ids'] ?? []
+            );
+
+            unset($rows['media_ids']);
         } else {
-            /** 验证格式 */
             if (self::form()->validate()) {
                 $this->response->goBack();
             }
 
-            $rows = $this->request->from('mid', 'content', 'created', 'uid', 'status', 'ip');
-            $mid = $rows['mid'];
+            $rows = $this->request->from(
+                'mid',
+                'content',
+                'created',
+                'uid',
+                'status',
+                'ip'
+            );
+
+            $mid = (int) $rows['mid'];
             unset($rows['mid']);
+
+            $mediaIds = $this->normalizeMediaIds(
+                $this->request->get('media_ids', '[]')
+            );
+        }
+
+        if ($mid <= 0) {
+            throw new \InvalidArgumentException(_t('无效的动态 ID'));
+        }
+
+        // 先确认动态存在，避免产生无主关联。
+        $moment = $this->db->fetchRow(
+            $this->db->select('mid')
+                ->from('table.moments')
+                ->where('mid = ?', $mid)
+        );
+
+        if (!$moment) {
+            $this->response->throwJson([
+                'code' => 404,
+                'status' => 0,
+                'message' => _t('动态不存在')
+            ]);
+        }
+
+        if (isset($rows['content'])) {
+            $rows['content'] = Utils::convertToLinks(
+                Common::removeXSS($rows['content']),
+                '/moments?topic='
+            );
+
+            $rows['topics'] = Utils::parseHashtags($rows['content']);
         }
 
         $updateCount = 0;
 
-        if ($this->db->query($this->db->update('table.moments')->rows($rows)
-            ->where('mid = ?', $mid))) {
+        if ($rows && $this->db->query(
+            $this->db->update('table.moments')
+                ->rows($rows)
+                ->where('mid = ?', $mid)
+        )) {
             $updateCount++;
         }
 
+        // media_ids 是最终列表，直接同步关联。
+        $this->syncMomentMedia($mid, $mediaIds);
+
         if (!$this->request->isAjax() && !$this->request->isJson()) {
-            /** 提示信息 */
             Notice::alloc()->set(
-                $updateCount > 0 ? _t('动态已经被更新') : _t('没有动态被更新'),
-                $updateCount > 0 ? 'success' : 'notice'
+                _t('动态已经被更新'),
+                'success'
             );
-            /** 转向原页 */
-            $this->response->redirect(Common::url('extending.php?panel=Moments/manage.php', $this->options->adminUrl));
+
+            $this->response->redirect(
+                Common::url(
+                    'extending.php?panel=Moments/manage.php',
+                    $this->options->adminUrl
+                )
+            );
         } else {
             $this->response->throwJson([
                 'code' => 200,
-                'message' => $updateCount > 0 ? _t('动态已经被更新') : _t('没有动态被更新')
+                'message' => _t('动态已经被更新')
             ]);
         }
     }
 
     /**
-     * 删除动态
+     * 删除动态及其关联附件。
+     *
+     * 删除顺序：
+     * 1. 查询动态关联的媒体
+     * 2. 逐个删除实际文件
+     * 3. 删除媒体关联记录
+     * 4. 删除媒体记录
+     * 5. 删除动态
+     *
+     * 如果某个附件删除失败，则保留该附件及当前动态，
+     * 并停止处理当前动态。批量删除时继续处理其他动态。
      *
      * @throws Db\Exception
      */
     public function deleteMoment()
     {
         $mids = $this->request->filter('int')->getArray('mid');
-        $deleteCount = 0;
 
-        /** 删除数据 */
+        $deleteCount = 0;
+        $deleteErrors = [];
+
         if ($mids) {
-            foreach ($mids as $mid) {
-                if ($this->db->query($this->db->delete('table.moments')->where('mid = ?', $mid))) {
+            foreach (array_unique($mids) as $mid) {
+                $mid = (int) $mid;
+
+                if ($mid <= 0) {
+                    continue;
+                }
+
+                // 确认动态存在。
+                $moment = $this->db->fetchRow(
+                    $this->db->select('mid')
+                        ->from('table.moments')
+                        ->where('mid = ?', $mid)
+                );
+
+                if (!$moment) {
+                    continue;
+                }
+
+                // 获取当前动态关联的媒体 ID。
+                $relations = $this->db->fetchAll(
+                    $this->db->select('media_id')
+                        ->from('table.moments_media_rel')
+                        ->where('mid = ?', $mid)
+                );
+
+                $mediaIds = array_unique(array_map(
+                    static function ($row) {
+                        return (int) $row['media_id'];
+                    },
+                    $relations
+                ));
+
+                $failed = false;
+
+                foreach ($mediaIds as $mediaId) {
+                    if ($mediaId <= 0) {
+                        continue;
+                    }
+
+                    try {
+                        // 获取媒体记录。
+                        $media = $this->db->fetchRow(
+                            $this->db->select()
+                                ->from('table.moments_media')
+                                ->where('id = ?', $mediaId)
+                        );
+
+                        // 媒体记录已经不存在，只清理残留关联。
+                        if (!$media) {
+                            $this->db->query(
+                                $this->db->delete('table.moments_media_rel')
+                                    ->where('media_id = ?', $mediaId)
+                            );
+
+                            continue;
+                        }
+
+                        // 先删除实际文件。
+                        Storage\StorageManager::deleteImage($media);
+
+                        // 实际文件删除成功后，删除该媒体的所有关联记录。
+                        $this->db->query(
+                            $this->db->delete('table.moments_media_rel')
+                                ->where('media_id = ?', $mediaId)
+                        );
+
+                        // 最后删除媒体记录。
+                        $result = $this->db->query(
+                            $this->db->delete('table.moments_media')
+                                ->where('id = ?', $mediaId)
+                        );
+
+                        if (!$result) {
+                            throw new \RuntimeException(
+                                '媒体记录删除失败，媒体 ID：' . $mediaId
+                            );
+                        }
+                    } catch (\Throwable $e) {
+                        $failed = true;
+
+                        $message = sprintf(
+                            '删除动态 %d 的媒体 %d 失败：%s',
+                            $mid,
+                            $mediaId,
+                            $e->getMessage()
+                        );
+
+                        $deleteErrors[] = $message;
+
+                        error_log('[Moments] ' . $message);
+
+                        // 当前动态停止清理，保留剩余关联及动态记录。
+                        break;
+                    }
+                }
+
+                if ($failed) {
+                    continue;
+                }
+
+                // 清理可能残留的当前动态关联记录。
+                $this->db->query(
+                    $this->db->delete('table.moments_media_rel')
+                        ->where('mid = ?', $mid)
+                );
+
+                // 所有关联附件清理成功后，删除动态。
+                $result = $this->db->query(
+                    $this->db->delete('table.moments')
+                        ->where('mid = ?', $mid)
+                );
+
+                if ($result) {
                     $deleteCount++;
                 }
             }
         }
 
+        // 生成提示信息。
+        if ($deleteErrors) {
+            $message = $deleteCount > 0
+                ? _t('部分动态已经删除，部分动态删除失败')
+                : _t('动态删除失败，请检查错误日志');
+        } else {
+            $message = $deleteCount > 0
+                ? _t('动态已经删除')
+                : _t('没有动态被删除');
+        }
+
         if (!$this->request->isAjax() && !$this->request->isJson()) {
-            /** 提示信息 */
             Notice::alloc()->set(
-                $deleteCount > 0 ? _t('动态已经删除') : _t('没有动态被删除'),
+                $message,
                 $deleteCount > 0 ? 'success' : 'notice'
             );
-            /** 转向原页 */
-            $this->response->redirect(Common::url('extending.php?panel=Moments/manage.php', $this->options->adminUrl));
+
+            $this->response->redirect(
+                Common::url(
+                    'extending.php?panel=Moments/manage.php',
+                    $this->options->adminUrl
+                )
+            );
         } else {
             $this->response->throwJson([
-                'code' => 200,
-                'message' => $deleteCount > 0 ? _t('动态已经删除') : _t('没有动态被删除')
+                'code' => $deleteErrors ? 400 : 200,
+                'status' => $deleteErrors ? 0 : 1,
+                'message' => $message,
+                'data' => [
+                    'deleted' => $deleteCount,
+                    'errors' => $deleteErrors
+                ]
             ]);
         }
     }
@@ -385,6 +611,126 @@ class Widget extends TypechoWidget implements ActionInterface
                 'code' => 200,
                 'message' => $updateCount > 0 ? _t('动态已经被' . $word) : _t('没有动态被' . $word)
             ]);
+        }
+    }
+
+    /**
+     * 规范化媒体 ID 列表。
+     *
+     * 支持 PHP 数组和 JSON 数组字符串。
+     *
+     * @param mixed $mediaIds
+     * @return array
+     */
+    private function normalizeMediaIds($mediaIds): array
+    {
+        if (is_string($mediaIds)) {
+            $mediaIds = json_decode($mediaIds, true);
+
+            if (!is_array($mediaIds)) {
+                throw new \InvalidArgumentException('媒体 ID 列表格式不正确');
+            }
+        }
+
+        if (!is_array($mediaIds)) {
+            throw new \InvalidArgumentException('媒体 ID 列表必须是数组');
+        }
+
+        $ids = [];
+
+        foreach ($mediaIds as $id) {
+            if (
+                !is_scalar($id)
+                || !ctype_digit((string) $id)
+                || (int) $id <= 0
+            ) {
+                throw new \InvalidArgumentException('存在无效的媒体 ID');
+            }
+
+            $ids[] = (int) $id;
+        }
+
+        return array_values(array_unique($ids));
+    }
+
+    /**
+     * 验证媒体记录是否存在。
+     *
+     * @param array $mediaIds
+     * @return void
+     */
+    private function validateMediaIds(array $mediaIds): void
+    {
+        foreach ($mediaIds as $mediaId) {
+            $media = $this->db->fetchRow(
+                $this->db->select('id')
+                    ->from('table.moments_media')
+                    ->where('id = ?', $mediaId)
+            );
+
+            if (!$media) {
+                throw new \RuntimeException(
+                    '媒体记录不存在，ID：' . $mediaId
+                );
+            }
+        }
+    }
+
+    /**
+     * 同步动态与媒体的关联关系。
+     *
+     * 先增加新关联，再删除不再使用的旧关联，
+     * 避免删除旧关联后新增关联失败导致原有关系丢失。
+     *
+     * @param int $mid 动态 ID
+     * @param array $mediaIds 最终媒体 ID 列表
+     * @return void
+     */
+    private function syncMomentMedia(int $mid, array $mediaIds): void
+    {
+        if ($mid <= 0) {
+            throw new \InvalidArgumentException('无效的动态 ID');
+        }
+
+        $mediaIds = $this->normalizeMediaIds($mediaIds);
+
+        // 在修改关联表之前，先验证所有媒体记录。
+        $this->validateMediaIds($mediaIds);
+
+        // 获取当前关联。
+        $rows = $this->db->fetchAll(
+            $this->db->select('media_id')
+                ->from('table.moments_media_rel')
+                ->where('mid = ?', $mid)
+        );
+
+        $currentIds = array_map(
+            static function ($row) {
+                return (int) $row['media_id'];
+            },
+            $rows
+        );
+
+        $toAdd = array_values(array_diff($mediaIds, $currentIds));
+        $toRemove = array_values(array_diff($currentIds, $mediaIds));
+
+        // 先新增关联。
+        foreach ($toAdd as $mediaId) {
+            $this->db->query(
+                $this->db->insert('table.moments_media_rel')->rows([
+                    'mid' => $mid,
+                    'media_id' => $mediaId
+                ])
+            );
+        }
+
+        // 再删除已经不需要的关联。
+        foreach ($toRemove as $mediaId) {
+            $this->db->query(
+                $this->db->delete('table.moments_media_rel')
+                    ->where('mid = ?', $mid)
+                    ->where('media_id = ?', $mediaId)
+            );
         }
     }
 
@@ -503,10 +849,267 @@ class Widget extends TypechoWidget implements ActionInterface
         $do = new Form\Element\Hidden('do', null, 'insert');
         $form->addInput($do);
 
+        $mediaIds = new Form\Element\Hidden('media_ids', null, '[]');
+        $form->addInput($mediaIds);
+
         $content->addRule('required', _t('必须填写动态内容'));
         // $content->addRule('xssCheck', _t('请不要在动态内容中使用特殊字符'));
 
         return $form;
+    }
+
+    /**
+     * 上传图片并登记到 Moments 媒体库。
+     *
+     * 编辑已有动态时，上传成功后立即建立媒体关联。
+     * 新建动态则等 insertMoment() 时再建立关联。
+     *
+     * @return void
+     */
+    public function uploadMedia(): void
+    {
+        $file = $_FILES['file'] ?? null;
+
+        if (!is_array($file)) {
+            $this->response->throwJson([
+                'code' => 400,
+                'status' => 0,
+                'message' => _t('请选择要上传的图片')
+            ]);
+        }
+
+        try {
+            // 编辑已有动态时，前端会提交 mid。
+            $mid = (int) $this->request->filter('int')->get('mid', 0);
+
+            if ($mid > 0) {
+                $moment = $this->db->fetchRow(
+                    $this->db->select('mid')
+                        ->from('table.moments')
+                        ->where('mid = ?', $mid)
+                );
+
+                if (!$moment) {
+                    throw new \RuntimeException(_t('要关联的动态不存在'));
+                }
+            }
+
+            // 统一经过 Typecho Upload。
+            $media = Storage\StorageManager::uploadImage($file);
+            $media['created'] = (int) $this->options->time;
+
+            // 仅写入 Moments 媒体表。
+            $mediaId = $this->db->query(
+                $this->db->insert('table.moments_media')->rows($media)
+            );
+
+            if (!$mediaId) {
+                throw new \RuntimeException(
+                    _t('图片已上传，但媒体记录保存失败')
+                );
+            }
+
+            // 编辑已有动态时，上传完成立即建立关联。
+            if ($mid > 0) {
+                $rows = $this->db->fetchAll(
+                    $this->db->select('media_id')
+                        ->from('table.moments_media_rel')
+                        ->where('mid = ?', $mid)
+                );
+
+                $mediaIds = array_map(
+                    static function ($row) {
+                        return (int) $row['media_id'];
+                    },
+                    $rows
+                );
+
+                $mediaIds[] = (int) $mediaId;
+
+                $this->syncMomentMedia($mid, $mediaIds);
+            }
+
+            $this->response->throwJson([
+                'code' => 200,
+                'status' => 1,
+                'message' => _t('图片上传成功'),
+                'data' => [
+                    'id' => (int) $mediaId,
+                    'type' => $media['type'],
+                    'provider' => $media['provider'],
+                    'name' => $media['name'],
+                    'url' => $media['url'],
+                    'mime' => $media['mime'],
+                    'size' => $media['size'],
+                    'created' => $media['created']
+                ]
+            ]);
+        } catch (\Throwable $e) {
+            $this->response->throwJson([
+                'code' => 400,
+                'status' => 0,
+                'message' => $e->getMessage() ?: _t('图片上传失败')
+            ]);
+        }
+    }
+
+    /**
+     * 获取动态已关联的媒体列表。
+     *
+     * 供 Moments 后台编辑页面初始化附件列表使用。
+     *
+     * @return void
+     */
+    public function getMomentMedia(): void
+    {
+        $mid = (int) $this->request->get('mid', 0);
+
+        if ($mid <= 0) {
+            $this->response->throwJson([
+                'code' => 400,
+                'status' => 0,
+                'message' => _t('无效的动态 ID')
+            ]);
+        }
+
+        // 确认动态存在。
+        $moment = $this->db->fetchRow(
+            $this->db->select('mid')
+                ->from('table.moments')
+                ->where('mid = ?', $mid)
+        );
+
+        if (!$moment) {
+            $this->response->throwJson([
+                'code' => 404,
+                'status' => 0,
+                'message' => _t('动态不存在')
+            ]);
+        }
+
+        // 按关联表中的顺序读取媒体 ID。
+        $relations = $this->db->fetchAll(
+            $this->db->select('media_id')
+                ->from('table.moments_media_rel')
+                ->where('mid = ?', $mid)
+        );
+
+        $mediaList = [];
+
+        foreach ($relations as $relation) {
+            $mediaId = (int) $relation['media_id'];
+
+            if ($mediaId <= 0) {
+                continue;
+            }
+
+            $media = $this->db->fetchRow(
+                $this->db->select(
+                    'id',
+                    'type',
+                    'provider',
+                    'name',
+                    'file_id',
+                    'url',
+                    'mime',
+                    'size',
+                    'created'
+                )
+                    ->from('table.moments_media')
+                    ->where('id = ?', $mediaId)
+            );
+
+            // 关联记录对应的媒体不存在时跳过。
+            if (!$media) {
+                continue;
+            }
+
+            $mediaList[] = [
+                'id' => (int) $media['id'],
+                'type' => $media['type'],
+                'provider' => $media['provider'],
+                'name' => $media['name'],
+                'file_id' => $media['file_id'],
+                'url' => $media['url'],
+                'mime' => $media['mime'],
+                'size' => (int) $media['size'],
+                'created' => (int) $media['created']
+            ];
+        }
+
+        $this->response->throwJson([
+            'code' => 200,
+            'status' => 1,
+            'message' => 'Success',
+            'data' => $mediaList
+        ]);
+    }
+
+    /**
+     * 删除单张媒体及其所有关联。
+     *
+     * 删除顺序：
+     * 1. 删除实际文件
+     * 2. 删除媒体关联记录
+     * 3. 删除媒体记录
+     *
+     * @return void
+     */
+    public function deleteMedia(): void
+    {
+        $mediaId = (int) $this->request->filter('int')->get('media_id', 0);
+
+        if ($mediaId <= 0) {
+            $this->response->throwJson([
+                'code' => 400,
+                'status' => 0,
+                'message' => _t('无效的媒体 ID')
+            ]);
+        }
+
+        try {
+            // 获取媒体记录。
+            $media = $this->db->fetchRow(
+                $this->db->select()
+                    ->from('table.moments_media')
+                    ->where('id = ?', $mediaId)
+            );
+
+            if (!$media) {
+                throw new \RuntimeException(_t('媒体记录不存在'));
+            }
+
+            // 先删除实际文件。
+            Storage\StorageManager::deleteImage($media);
+
+            // 实际文件删除成功后，删除该媒体的所有关联记录。
+            $this->db->query(
+                $this->db->delete('table.moments_media_rel')
+                    ->where('media_id = ?', $mediaId)
+            );
+
+            // 最后删除媒体记录。
+            $result = $this->db->query(
+                $this->db->delete('table.moments_media')
+                    ->where('id = ?', $mediaId)
+            );
+
+            if (!$result) {
+                throw new \RuntimeException(_t('媒体记录删除失败'));
+            }
+
+            $this->response->throwJson([
+                'code' => 200,
+                'status' => 1,
+                'message' => _t('图片已经删除')
+            ]);
+        } catch (\Throwable $e) {
+            $this->response->throwJson([
+                'code' => 400,
+                'status' => 0,
+                'message' => $e->getMessage() ?: _t('图片删除失败')
+            ]);
+        }
     }
 
     /**
@@ -536,6 +1139,9 @@ class Widget extends TypechoWidget implements ActionInterface
     {
         Helper::security()->protect();
         $this->user->pass('administrator');
+        $this->on($this->request->is('do=uploadMedia'))->uploadMedia();
+        $this->on($this->request->is('do=getMomentMedia'))->getMomentMedia();
+        $this->on($this->request->is('do=deleteMedia'))->deleteMedia();
         $this->on($this->request->is('do=insert'))->insertMoment();
         $this->on($this->request->is('do=delete'))->deleteMoment();
         $this->on($this->request->is('do=edit'))->updateMoment();
