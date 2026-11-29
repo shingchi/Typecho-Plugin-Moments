@@ -15,26 +15,33 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      # 检出当前 Tag 对应的代码
+      # 拉取 Tag 对应的源码
       - name: Checkout
         uses: actions/checkout@v4
 
-      # 配置 pnpm
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: 10.5.1
-
-      # 配置 Node.js
+      # 安装 Node.js
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
 
-      # 安装依赖
+      # 启用 pnpm
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.5.1
+
+      # 安装项目全部依赖，包括 devDependencies
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: pnpm install --frozen-lockfile --prod=false
+
+      # 检查 Rollup 是否正确安装
+      - name: Verify build tools
+        run: |
+          node --version
+          pnpm --version
+          pnpm exec rollup --version
 
       # 构建前端资源
       - name: Build assets
@@ -53,13 +60,21 @@ jobs:
           cp Utils.php dist/Moments/
           cp Widget.php dist/Moments/
 
-      # 压缩插件
+      # 检查打包文件
+      - name: Verify package
+        run: |
+          test -f dist/Moments/assets/moments.js
+          test -f dist/Moments/assets/moments-upload.js
+          test -f dist/Moments/Plugin.php
+          test -f dist/Moments/Widget.php
+
+      # 生成 ZIP
       - name: Create ZIP package
         run: |
           cd dist
           zip -r "../Moments-${GITHUB_REF_NAME}.zip" Moments
 
-      # 创建 GitHub Release 并上传安装包
+      # 发布 GitHub Release
       - name: Publish Release
         uses: softprops/action-gh-release@v2
         with:
