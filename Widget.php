@@ -119,7 +119,10 @@ class Widget extends TypechoWidget implements ActionInterface
             $select->where('table.moments.topics LIKE ?', '%,' . $topic . ',%');
         }
 
-        if (!$this->user->pass('administrator', true)) {
+        if (
+            !$this->user->pass('administrator', true)
+            && !$this->authenticate(false)
+        ) {
             $select->where('table.moments.status = ?', 1);
         }
 
@@ -592,8 +595,8 @@ class Widget extends TypechoWidget implements ActionInterface
         $mid = $this->request->filter('int')->get('mid');
         $query = $this->db->query($this->db->select()->from('table.moments')->where('mid = ?', $mid));
         $moment = $this->db->fetchRow($query);
-        $moment = $moment ? $this->formatMoment($moment) : [];
 
+        // 动态不存在
         if (!$moment) {
             $this->response->throwJson([
                 'code' => 404,
@@ -601,6 +604,21 @@ class Widget extends TypechoWidget implements ActionInterface
                 'message' => _t('动态不存在')
             ]);
         }
+
+        // 隐藏动态只允许管理员或有效 API Token 访问
+        if (
+            (int) $moment['status'] !== 1
+            && !$this->user->pass('administrator', true)
+            && !$this->authenticate(false)
+        ) {
+            $this->response->throwJson([
+                'code' => 404,
+                'status' => 0,
+                'message' => _t('动态不存在')
+            ]);
+        }
+
+        $moment = $this->formatMoment($moment);
 
         $this->response->throwJson([
             'code' => 200,
@@ -794,57 +812,45 @@ class Widget extends TypechoWidget implements ActionInterface
 
     /**
      * API 鉴权
+     *
+     * @param bool $required 是否强制要求有效 Token
+     * @return $this|false
      */
-    private function authenticate()
+    private function authenticate(bool $required = true)
     {
+        // API 未开启
         if (!$this->pluginOptions->isOpenApi) {
-            $this->response->throwJson([
-                'code' => 404,
-                'status' => 0,
-                'message' => _t('接口不存在')
-            ]);
+            if ($required) {
+                $this->response->throwJson([
+                    'code' => 404,
+                    'status' => 0,
+                    'message' => _t('接口不存在')
+                ]);
+            }
+
+            return false;
         }
 
         $token = $this->extractToken();
 
-        if (!$token) {
-            $this->response->throwJson([
-                'code' => 401,
-                'status' => 0,
-                'message' => _t('缺少必要 Token')
-            ]);
+        // Token 有效
+        if ($token && $token === $this->pluginOptions->token) {
+            return $this;
         }
 
-        if ($token !== $this->pluginOptions->token) {
-            $this->response->throwJson([
-                'code' => 401,
-                'status' => 0,
-                'message' => _t('无效的 token')
-            ]);
+        // 非强制认证模式：只返回认证结果
+        if (!$required) {
+            return false;
         }
 
-        // $json = $this->request->get('@json', []);
-
-        // if (empty($json['uid'])) {
-        //     $this->response->throwJson([
-        //         'code' => 401,
-        //         'status' => 0,
-        //         'message' => _t('没有指定发布动态的用户')
-        //     ]);
-        // }
-
-        // $user = $this->db->fetchRow($this->db->select()->from('table.users')
-        //     ->where('uid = ?', $json['uid']));
-
-        // if (!$user) {
-        //     $this->response->throwJson([
-        //         'code' => 401,
-        //         'status' => 0,
-        //         'message' => _t('指定发布动态的用户不存在')
-        //     ]);
-        // }
-
-        return $this;
+        // 强制认证模式：返回对应错误
+        $this->response->throwJson([
+            'code' => 401,
+            'status' => 0,
+            'message' => $token
+                ? _t('无效的 token')
+                : _t('缺少必要 Token')
+        ]);
     }
 
     /**
