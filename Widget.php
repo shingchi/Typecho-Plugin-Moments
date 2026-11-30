@@ -1162,6 +1162,51 @@ class Widget extends TypechoWidget implements ActionInterface
     }
 
     /**
+     * 开放 API：上传媒体。
+     *
+     * POST /api/moments/media
+     * 必须通过 API Token 认证。
+     *
+     * @return void
+     */
+    public function dispatchMediaUpload(): void
+    {
+        $this->on($this->request->isPost())
+            ->authenticate()
+            ->uploadMedia();
+    }
+
+    /**
+     * 开放 API：获取动态关联的媒体。
+     *
+     * GET /api/moments/{mid}/media
+     * 必须通过 API Token 认证。
+     *
+     * @return void
+     */
+    public function dispatchMomentMedia(): void
+    {
+        $this->on($this->request->isGet())
+            ->authenticate()
+            ->getMomentMedia();
+    }
+
+    /**
+     * 开放 API：删除媒体。
+     *
+     * DELETE /api/moments/media/{media_id}
+     * 必须通过 API Token 认证。
+     *
+     * @return void
+     */
+    public function dispatchMediaDelete(): void
+    {
+        $this->on('DELETE' === $this->request->getServer('REQUEST_METHOD'))
+            ->authenticate()
+            ->deleteMedia();
+    }
+
+    /**
      * API 请求分发
      */
     public function dispatch()

@@ -35,6 +35,26 @@ class Plugin implements PluginInterface
         Helper::addRoute('moments', '/api/moments', Widget::class, 'dispatch');
         Helper::addRoute('moment', '/api/moments/[mid]', Widget::class, 'dispatch');
 
+        // 开放媒体 API（具体路由放在动态 ID 路由之前）
+        Helper::addRoute(
+            'moments-media-upload',
+            '/api/moments/media',
+            Widget::class,
+            'dispatchMediaUpload'
+        );
+        Helper::addRoute(
+            'moments-media-get',
+            '/api/moments/[mid]/media',
+            Widget::class,
+            'dispatchMomentMedia'
+        );
+        Helper::addRoute(
+            'moments-media-delete',
+            '/api/moments/media/[media_id]',
+            Widget::class,
+            'dispatchMediaDelete'
+        );
+
         // 添加动作处理器
         Helper::addAction('moments-edit', Widget::class);
 
@@ -59,6 +79,9 @@ class Plugin implements PluginInterface
         // 删除路由
         Helper::removeRoute('moments');
         Helper::removeRoute('moment');
+        Helper::removeRoute('moments-media-upload');
+        Helper::removeRoute('moments-media-get');
+        Helper::removeRoute('moments-media-delete');
 
         // 删除数据表
         self::dropTable();

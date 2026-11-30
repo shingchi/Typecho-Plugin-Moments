@@ -147,9 +147,9 @@ API 远程提交功能默认关闭。需要先在插件设置中开启，并配�
 
 ### 身份验证
 
-GET 请求不强制要求 Token，但有效 API Token 可以获得隐藏动态的访问权限。
+动态读取接口（GET `/api/moments` 和 GET `/api/moments/{mid}`）不强制要求 Token，但有效 API Token 可以获得隐藏动态的访问权限。
 
-POST、PUT、DELETE 写入操作必须携带有效 API Token。
+所有媒体管理接口（包括 GET）以及 POST、PUT、DELETE 动态写入操作，都必须携带有效 API Token。API 远程提交功能关闭时，所有需要 Token 的接口均不可用。
 
 推荐使用 HTTP `Authorization` 请求头：
 
@@ -188,6 +188,9 @@ Authorization: Bearer YOUR_API_TOKEN
 | POST | `/api/moments` | 发布动态 | 必须 |
 | PUT | `/api/moments/{mid}` | 更新动态 | 必须 |
 | DELETE | `/api/moments/{mid}` | 删除动态 | 必须 |
+| POST | `/api/moments/media` | 上传图片 | 必须 |
+| GET | `/api/moments/{mid}/media` | 获取动态关联图片 | 必须 |
+| DELETE | `/api/moments/media/{media_id}` | 删除图片 | 必须 |
 
 ### 1. 获取动态列表
 
@@ -323,11 +326,94 @@ Authorization: Bearer YOUR_API_TOKEN
 | 404 | 接口未开放、请求的数据不存在或无权访问隐藏动态 |
 | 200 | 请求成功 |
 
-### 后台媒体管理接口
+### 6. 上传图片
 
-图片上传、获取动态关联图片和删除单张图片属于 Typecho 后台管理 Action，并不是开放的远程 API。
+```http
+POST /api/moments/media
+Authorization: Bearer YOUR_API_TOKEN
+Content-Type: multipart/form-data
+```
 
-这些操作由插件后台使用，需要管理员登录及 Typecho 安全验证。普通远程 API 调用者不能直接使用后台媒体管理接口。
+使用 `multipart/form-data` 上传文件，文件字段名为 `file`。
+
+可选参数：
+
+| 参数 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `mid` | int | 否 | 动态 ID。提供时，上传成功后立即将图片关联到该动态；不提供时，仅上传并登记媒体，之后可通过动态接口的 `media_ids` 关联 |
+
+单张图片最大 10 MiB。文件类型仍由 Typecho 上传流程及已启用的上传存储插件进行校验。
+
+成功响应：
+
+```json
+{
+  "code": 200,
+  "status": 1,
+  "message": "图片上传成功",
+  "data": {
+    "id": 12,
+    "type": "image",
+    "name": "photo.jpg",
+    "url": "https://example.com/usr/uploads/photo.jpg",
+    "mime": "image/jpeg",
+    "size": 123456,
+    "created": 1790000000
+  }
+}
+```
+
+返回的 `data.id` 是媒体 ID，可用于发布或更新动态时的 `media_ids`。
+
+### 7. 获取动态关联图片
+
+```http
+GET /api/moments/123/media
+Authorization: Bearer YOUR_API_TOKEN
+```
+
+将 `123` 替换为动态 ID。
+
+成功响应：
+
+```json
+{
+  "code": 200,
+  "status": 1,
+  "message": "Success",
+  "data": [
+    {
+      "id": 12,
+      "type": "image",
+      "name": "photo.jpg",
+      "file_id": null,
+      "url": "https://example.com/usr/uploads/photo.jpg",
+      "mime": "image/jpeg",
+      "size": 123456,
+      "created": 1790000000
+    }
+  ]
+}
+```
+
+`data` 是媒体数组；动态没有关联图片时返回空数组。
+
+### 8. 删除图片
+
+```http
+DELETE /api/moments/media/12
+Authorization: Bearer YOUR_API_TOKEN
+```
+
+将 `12` 替换为媒体 ID。
+
+删除操作会删除实际图片文件，并清理该媒体的所有动态关联记录及媒体记录。若实际文件删除失败，会保留相关数据库记录，便于后续排查和处理。
+
+### 媒体 API 认证说明
+
+所有媒体 API 都必须携带有效 API Token，包括获取动态关联图片的 GET 请求。API 远程提交功能关闭时，媒体 API 不开放。
+
+后台管理页面仍使用 Typecho 后台 Action，由管理员登录及 Typecho 安全验证保护；开放媒体 API 与后台 Action 是两套独立入口，但复用相同的媒体上传、查询和删除处理逻辑。
 
 ## 内容格式
 
