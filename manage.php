@@ -243,7 +243,7 @@ window.MomentsConfig = {
     uploadUrl: '<?php $security->index('/action/moments-edit?do=uploadMedia'); ?>',
     mediaUrl: '<?php $security->index('/action/moments-edit?do=getMomentMedia'); ?>',
     deleteUrl: '<?php $security->index('/action/moments-edit?do=deleteMedia'); ?>',
-    thumbnailSize: <?php echo (int) $options->plugin('Moments')->thumbnailSize ?: 500; ?>
+    thumbnailSize: <?php echo (int) $options->plugin('Moments')->thumbnailSize ?: 200; ?>
 };
 
 (function () {
