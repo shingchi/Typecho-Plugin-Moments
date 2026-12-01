@@ -31,6 +31,10 @@ export default class MomentEvents {
   bindEvents() {
     // 加载更多和重试
     this.loadMoreContainer.addEventListener('click', (event) => {
+      if (!(event.target instanceof Element)) {
+        return;
+      }
+
       const button = event.target.closest('button[data-action]');
 
       if (!button || !this.loadMoreContainer.contains(button)) {
@@ -42,6 +46,10 @@ export default class MomentEvents {
 
     // 动态列表：话题标签和首次加载重试
     this.momentsContainer.addEventListener('click', (event) => {
+      if (!(event.target instanceof Element)) {
+        return;
+      }
+
       const hashtag = event.target.closest('.hashtag');
 
       if (hashtag && this.momentsContainer.contains(hashtag)) {
@@ -68,6 +76,10 @@ export default class MomentEvents {
 
     // 清除话题
     this.currentTagContainer.addEventListener('click', (event) => {
+      if (!(event.target instanceof Element)) {
+        return;
+      }
+
       const button = event.target.closest(
         '[data-action="clear-tag"]'
       );

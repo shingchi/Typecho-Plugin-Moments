@@ -25,6 +25,9 @@ export default class MomentsApp {
     this.requestId = 0;
     this.abortController = null;
 
+    // 防止重复初始化
+    this.initialized = false;
+
     this.appContainer = document.querySelector(domId);
 
     if (!this.appContainer) {
@@ -88,6 +91,11 @@ export default class MomentsApp {
    * 初始化应用
    */
   init() {
+    if (this.initialized) {
+      return;
+    }
+
+    this.initialized = true;
     this.fetchMoments(1);
   }
 
@@ -120,7 +128,6 @@ export default class MomentsApp {
 
     this.updateUrlTag(tag);
     this.renderer.updateCurrentTag(tag);
-    this.renderer.showInitialLoading();
 
     this.fetchMoments(1);
     this.scrollToTop();
@@ -140,7 +147,6 @@ export default class MomentsApp {
 
     this.updateUrlTag(null);
     this.renderer.updateCurrentTag(null);
-    this.renderer.showInitialLoading();
 
     this.fetchMoments(1);
     this.scrollToTop();
