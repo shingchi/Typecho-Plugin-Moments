@@ -499,19 +499,25 @@ class Plugin implements PluginInterface
             JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES
         );
 
-        echo '<script src="' . $js . '"></script>';
         echo <<<MOMENTS
-        <script>
-            let link = document.createElement('link');
+        <script type="module">
+            import MomentsApp from '{$js}';
+
+            const link = document.createElement('link');
             link.href = '{$css}';
             link.rel = 'stylesheet';
-            document.head.insertAdjacentElement('beforeend', link);
+            document.head.appendChild(link);
 
-            // 初始化应用
-            document.addEventListener('DOMContentLoaded', () => {
+            const initMoments = () => {
                 window.momentsApp = new MomentsApp('{$dom}', {$pageSize}, {$config});
-                momentsApp.init();
-            });
+                window.momentsApp.init();
+            };
+
+            if (document.readyState === 'loading') {
+                document.addEventListener('DOMContentLoaded', initMoments, { once: true });
+            } else {
+                initMoments();
+            }
         </script>
 
         MOMENTS;

@@ -90,13 +90,31 @@ export default class MomentsApp {
   /**
    * 初始化应用
    */
-  init() {
-    if (this.initialized) {
-      return;
-    }
+  async init() {
+    if (this.initialized) return;
 
     this.initialized = true;
-    this.fetchMoments(1);
+
+    await this.fetchMoments(1);
+  }
+
+  /**
+   * 确保 Markdown 解析器初始化完成
+   *
+   * Marked 加载失败时保留重试能力。
+   *
+   * @param {number} page 当前请求页码
+   * @returns {Promise<boolean>}
+   */
+  async ensureRendererReady(page = 1) {
+    try {
+      await this.renderer.init();
+      return true;
+    } catch (error) {
+      console.error('Marked 加载失败:', error);
+      this.renderer.showError(page);
+      return false;
+    }
   }
 
   /**
@@ -183,6 +201,11 @@ export default class MomentsApp {
    * @param {number} page 请求页码
    */
   async fetchMoments(page = 1) {
+    // 确保 Marked 已经加载
+    if (!(await this.ensureRendererReady(page))) {
+      return;
+    }
+
     const isFirstPage = page === 1;
 
     // 普通加载更多期间不允许重复请求
@@ -235,6 +258,7 @@ export default class MomentsApp {
         }
 
         this.renderer.updateCurrentTag(this.state.currentTag);
+
         this.renderer.updateLoadMore(
           this.state.currentPage,
           this.state.totalPages
@@ -253,10 +277,12 @@ export default class MomentsApp {
       );
 
     } catch (error) {
-      if (error.name === 'AbortError') {
+      // 安全判断异常类型
+      if (error?.name === 'AbortError') {
         return;
       }
 
+      // 忽略已经过期的请求
       if (requestId !== this.requestId) {
         return;
       }

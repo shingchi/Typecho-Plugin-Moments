@@ -17,10 +17,18 @@ export default class MomentEvents {
     this.loadMoreContainer = loadMoreContainer;
     this.currentTagContainer = currentTagContainer;
 
-    this.onLoadMore = onLoadMore;
-    this.onRetry = onRetry;
-    this.onFilterTag = onFilterTag;
-    this.onClearTag = onClearTag;
+    // 确保回调均为有效函数
+    this.onLoadMore =
+      typeof onLoadMore === 'function' ? onLoadMore : () => {};
+
+    this.onRetry =
+      typeof onRetry === 'function' ? onRetry : () => {};
+
+    this.onFilterTag =
+      typeof onFilterTag === 'function' ? onFilterTag : () => {};
+
+    this.onClearTag =
+      typeof onClearTag === 'function' ? onClearTag : () => {};
 
     this.bindEvents();
   }

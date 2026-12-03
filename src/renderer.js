@@ -1,5 +1,3 @@
-import { marked } from 'marked';
-
 import {
   generateNeteaseMusicBox,
   generateBilibiliVideoBox,
@@ -23,14 +21,47 @@ export default class MomentRenderer {
     this.currentTagContainer = currentTagContainer;
     this.config = config;
 
-    this.initMarkedRenderer();
+    // Markdown 解析缓存
+    this.markdownCache = new Map();
+    this.maxMarkdownCacheSize = 100;
+
+    // Marked 实例及初始化状态
+    this.marked = null;
+    this.markedPromise = null;
+  }
+
+  /**
+   * 初始化 Marked
+   *
+   * 动态导入 Marked，使其由构建工具拆分为独立文件。
+   *
+   * @returns {Promise<void>}
+   */
+  async init() {
+    if (this.marked) {
+      return;
+    }
+
+    if (!this.markedPromise) {
+      this.markedPromise = import('marked')
+        .then(({ marked }) => {
+          this.marked = marked;
+          this.initMarkedRenderer();
+        })
+        .catch((error) => {
+          this.markedPromise = null;
+          throw error;
+        });
+    }
+
+    return this.markedPromise;
   }
 
   /**
    * 初始化 Marked Renderer
    */
   initMarkedRenderer() {
-    const renderer = new marked.Renderer();
+    const renderer = new this.marked.Renderer();
     const config = this.config;
 
     renderer.link = function (token) {
@@ -100,7 +131,41 @@ export default class MomentRenderer {
       return `<a href="${token.href}" target="_blank" rel="noopener noreferrer">${inner}</a>`;
     };
 
-    marked.use({ renderer });
+    this.marked.use({ renderer });
+  }
+
+  /**
+   * 解析 Markdown
+   *
+   * 使用缓存避免重复解析相同内容。
+   *
+   * @param {string} content Markdown 内容
+   * @returns {string} HTML 内容
+   */
+  parseMarkdown(content) {
+    if (!this.marked) {
+      throw new Error('Marked 尚未初始化');
+    }
+
+    const markdown = content || '';
+
+    // 命中缓存时直接返回
+    if (this.markdownCache.has(markdown)) {
+      return this.markdownCache.get(markdown);
+    }
+
+    const html = this.marked.parse(markdown);
+
+    // 缓存达到上限时，移除最早加入的内容
+    if (this.markdownCache.size >= this.maxMarkdownCacheSize) {
+      const firstKey = this.markdownCache.keys().next().value;
+
+      this.markdownCache.delete(firstKey);
+    }
+
+    this.markdownCache.set(markdown, html);
+
+    return html;
   }
 
   /**
@@ -136,7 +201,7 @@ export default class MomentRenderer {
     const content = document.createElement('div');
     content.className = 'moment-content';
 
-    content.innerHTML = marked.parse(moment.content || '');
+    content.innerHTML = this.parseMarkdown(moment.content || '');
 
     card.appendChild(content);
 
