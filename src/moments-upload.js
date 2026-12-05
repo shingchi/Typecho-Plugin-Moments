@@ -76,18 +76,13 @@
 
     /**
      * 将上传面板移动到当前编辑器下方。
-     *
-     * 上传面板只有一个实例，切换编辑器时只移动位置，
-     * 不重新创建元素，因此原有事件绑定不会丢失。
      */
     function moveUploadPanel(textarea) {
       const textareaParagraph = $(textarea).closest('p');
 
       if (textareaParagraph.length) {
-        // 放在正文输入框之后、保存按钮之前。
         textareaParagraph.after(uploadPanel);
       } else {
-        // 找不到正文段落时，放到当前表单末尾。
         activeForm.append(uploadPanel);
       }
     }
@@ -138,8 +133,6 @@
 
     /**
      * 格式化文件大小
-     *
-     * 与 Typecho 官方附件列表保持一致，使用 KB 显示。
      */
     function formatFileSize(size) {
       return Math.ceil(Number(size) / 1024) + ' Kb';
@@ -147,8 +140,6 @@
 
     /**
      * 创建官方风格的图标
-     *
-     * 直接使用 Typecho 后台已有的图标 class。
      */
     function createIcon(className) {
       const icon = document.createElement('i');
@@ -250,39 +241,86 @@
 
     /**
      * 获取缩略图地址
+     *
+     * 不再依赖 file_id。
+     * 只要媒体有 URL，就尝试添加缩略图转换参数。
      */
     function getThumbnailUrl(media) {
-      if (
-        media.file_id &&
-        media.url
-      ) {
-        const separator = media.url.indexOf('?') === -1
-          ? '?'
-          : '&';
-
-        return media.url + separator + 'tr=w-' + thumbnailSize;
+      if (!media || !media.url) {
+        return '';
       }
 
-      return media.url;
+      try {
+        const url = new URL(media.url, window.location.href);
+        url.searchParams.set('tr', 'w-' + thumbnailSize);
+
+        return url.toString();
+      } catch (error) {
+        console.warn('[Moments] 无法生成缩略图地址：', error);
+        return media.url;
+      }
     }
 
     /**
-     * 插入 Markdown 图片
+     * 转义 Markdown 图片名称
      */
-    function insertMarkdown(media) {
-      if (!activeTextarea) {
-        alert('请先选择要插入图片的编辑框');
+    function escapeMarkdownText(value) {
+      return String(value || '')
+        .replace(/\\/g, '\\\\')
+        .replace(/\[/g, '\\[')
+        .replace(/\]/g, '\\]');
+    }
+
+    /**
+     * 转义 Markdown 链接地址
+     */
+    function escapeMarkdownUrl(value) {
+      return String(value || '')
+        .replace(/\\/g, '%5C')
+        .replace(/\(/g, '%28')
+        .replace(/\)/g, '%29')
+        .replace(/\s/g, '%20');
+    }
+
+    /**
+     * 生成 Markdown 图片
+     *
+     * thumbnail：缩略图链接，点击打开原图
+     * image：普通图片，直接显示原图
+     */
+    function buildImageMarkdown(media, mode) {
+      const name = escapeMarkdownText(media.name);
+      const originalUrl = escapeMarkdownUrl(media.url);
+
+      if (mode === 'image') {
+        return '![' + name + '](' + originalUrl + ')';
+      }
+
+      const thumbnailUrl = escapeMarkdownUrl(
+        getThumbnailUrl(media)
+      );
+
+      return '[![' + name + '](' + thumbnailUrl + ')](' +
+        originalUrl +
+        ')';
+    }
+
+    /**
+     * 在当前编辑器光标位置插入 Markdown
+     */
+    function insertMarkdownAtCursor(textarea, markdown, selection) {
+      if (!textarea || !markdown) {
         return;
       }
 
-      const textarea = activeTextarea;
-      const thumbnailUrl = getThumbnailUrl(media);
+      const start = selection
+        ? selection.start
+        : textarea.selectionStart;
 
-      const markdown =
-        '[![' + media.name + '](' + thumbnailUrl + ')](' + media.url + ')';
+      const end = selection
+        ? selection.end
+        : textarea.selectionEnd;
 
-      const start = textarea.selectionStart;
-      const end = textarea.selectionEnd;
       const value = textarea.value;
 
       textarea.value =
@@ -299,15 +337,299 @@
     }
 
     /**
+     * 打开图片插入方式选择弹窗
+     */
+    function openInsertDialog(media) {
+      if (!activeTextarea) {
+        alert('请先选择要插入图片的编辑框');
+        return;
+      }
+
+      if (!media || !media.url) {
+        alert('图片地址无效，无法插入');
+        return;
+      }
+
+      const textarea = activeTextarea;
+
+      // 必须在打开弹窗之前保存光标位置。
+      // 否则弹窗获得焦点后，原编辑器的选区可能丢失。
+      const selection = {
+        start: textarea.selectionStart,
+        end: textarea.selectionEnd
+      };
+
+      const storageKey = 'moments-image-insert-mode';
+
+      let previousMode = 'thumbnail';
+
+      try {
+        const savedMode = window.localStorage.getItem(storageKey);
+
+        if (
+          savedMode === 'thumbnail' ||
+          savedMode === 'image'
+        ) {
+          previousMode = savedMode;
+        }
+      } catch (error) {
+        // 浏览器禁用 localStorage 时使用默认选项。
+      }
+
+      const overlay = document.createElement('div');
+
+      overlay.className = 'moments-insert-modal';
+
+      // 遮罩只负责定位和背景，按钮等仍使用 Typecho 原生样式。
+      Object.assign(overlay.style, {
+        position: 'fixed',
+        inset: '0',
+        zIndex: '100000',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        padding: '20px',
+        boxSizing: 'border-box',
+        background: 'rgba(0, 0, 0, .45)'
+      });
+
+      const dialog = document.createElement('div');
+
+      dialog.className = 'typecho-option moments-insert-dialog';
+
+      Object.assign(dialog.style, {
+        width: '100%',
+        maxWidth: '440px',
+        maxHeight: '90vh',
+        overflowY: 'auto',
+        boxSizing: 'border-box',
+        padding: '20px',
+        background: '#fff',
+        borderRadius: '4px',
+        boxShadow: '0 8px 32px rgba(0, 0, 0, .2)'
+      });
+
+      dialog.setAttribute('role', 'dialog');
+      dialog.setAttribute('aria-modal', 'true');
+
+      const title = document.createElement('h3');
+      title.textContent = '插入图片';
+      title.style.marginTop = '0';
+
+      // 图片预览
+      const preview = document.createElement('div');
+
+      Object.assign(preview.style, {
+        display: 'flex',
+        alignItems: 'center',
+        gap: '12px',
+        minWidth: '0',
+        margin: '16px 0',
+        padding: '10px',
+        background: '#f6f6f6',
+        borderRadius: '3px'
+      });
+
+      const image = document.createElement('img');
+
+      image.src = getThumbnailUrl(media);
+      image.alt = media.name;
+
+      Object.assign(image.style, {
+        display: 'block',
+        width: '64px',
+        height: '64px',
+        flex: '0 0 64px',
+        objectFit: 'cover',
+        borderRadius: '3px',
+        background: '#eee'
+      });
+
+      const filename = document.createElement('span');
+
+      filename.textContent = media.name;
+
+      Object.assign(filename.style, {
+        minWidth: '0',
+        overflow: 'hidden',
+        textOverflow: 'ellipsis',
+        whiteSpace: 'nowrap',
+        fontSize: '13px'
+      });
+
+      preview.append(image, filename);
+
+      // 插入方式
+      const options = document.createElement('div');
+
+      Object.assign(options.style, {
+        display: 'flex',
+        flexDirection: 'column',
+        gap: '10px'
+      });
+
+      function createOption(value, label, description) {
+        const wrapper = document.createElement('label');
+
+        Object.assign(wrapper.style, {
+          display: 'flex',
+          alignItems: 'flex-start',
+          gap: '9px',
+          padding: '12px',
+          border: '1px solid #ddd',
+          borderRadius: '3px',
+          cursor: 'pointer'
+        });
+
+        const radio = document.createElement('input');
+
+        radio.type = 'radio';
+        radio.name = 'moments-image-insert-mode';
+        radio.value = value;
+        radio.checked = previousMode === value;
+        radio.style.marginTop = '3px';
+
+        const content = document.createElement('span');
+
+        Object.assign(content.style, {
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '5px',
+          minWidth: '0'
+        });
+
+        const strong = document.createElement('strong');
+        strong.textContent = label;
+
+        const small = document.createElement('small');
+        small.textContent = description;
+
+        Object.assign(small.style, {
+          color: '#888',
+          fontSize: '12px',
+          lineHeight: '1.5'
+        });
+
+        content.append(strong, small);
+        wrapper.append(radio, content);
+
+        return wrapper;
+      }
+
+      const thumbnailOption = createOption(
+        'thumbnail',
+        '缩略图链接',
+        '正文显示缩略图，点击图片可以打开原图。'
+      );
+
+      const imageOption = createOption(
+        'image',
+        '普通图片',
+        '正文直接显示原图，不添加外层链接。'
+      );
+
+      options.append(
+        thumbnailOption,
+        imageOption
+      );
+
+      // 操作按钮
+      const actions = document.createElement('div');
+
+      Object.assign(actions.style, {
+        display: 'flex',
+        justifyContent: 'flex-end',
+        gap: '8px',
+        marginTop: '20px'
+      });
+
+      const cancelButton = document.createElement('button');
+
+      cancelButton.type = 'button';
+      cancelButton.className = 'btn btn-s';
+      cancelButton.textContent = '取消';
+
+      const insertButton = document.createElement('button');
+
+      insertButton.type = 'button';
+      insertButton.className = 'btn btn-s primary';
+      insertButton.textContent = '插入图片';
+
+      function closeDialog() {
+        if (overlay.isConnected) {
+          overlay.remove();
+        }
+
+        document.removeEventListener('keydown', handleKeydown);
+      }
+
+      function handleKeydown(event) {
+        if (event.key === 'Escape') {
+          closeDialog();
+        }
+      }
+
+      cancelButton.addEventListener('click', closeDialog);
+
+      insertButton.addEventListener('click', function () {
+        const selected = dialog.querySelector(
+          'input[name="moments-image-insert-mode"]:checked'
+        );
+
+        const mode = selected
+          ? selected.value
+          : 'thumbnail';
+
+        const markdown = buildImageMarkdown(media, mode);
+
+        insertMarkdownAtCursor(
+          textarea,
+          markdown,
+          selection
+        );
+
+        try {
+          window.localStorage.setItem(storageKey, mode);
+        } catch (error) {
+          // 不影响图片插入。
+        }
+
+        closeDialog();
+      });
+
+      overlay.addEventListener('click', function (event) {
+        if (event.target === overlay) {
+          closeDialog();
+        }
+      });
+
+      actions.append(
+        cancelButton,
+        insertButton
+      );
+
+      dialog.append(
+        title,
+        preview,
+        options,
+        actions
+      );
+
+      overlay.appendChild(dialog);
+      document.body.appendChild(overlay);
+
+      document.addEventListener('keydown', handleKeydown);
+
+      insertButton.focus();
+    }
+
+    /**
      * 创建上传列表项
-     *
-     * 保留原有 Typecho 官方 loading 样式。
      */
     function createFileItem(file) {
       const item = document.createElement('li');
       item.className = 'loading';
 
-      // 上传过程中显示本地选择的文件名
       item.textContent = file.name;
 
       fileList.append(item);
@@ -342,8 +664,6 @@
         status === 'error'
       );
 
-      // 上传中不修改文件名，保留原始文件名。
-      // 成功后由 renderFileItem() 替换成服务器返回的文件名。
       if (status === 'error') {
         task.element.textContent = '';
 
@@ -383,7 +703,7 @@
         document.createTextNode(formatFileSize(media.size) + ' ')
       );
 
-      // 铅笔：插入 Markdown 图片
+      // 插入图片
       const insertLink = document.createElement('a');
 
       insertLink.className = 'file';
@@ -397,10 +717,10 @@
       insertLink.addEventListener('click', function (event) {
         event.preventDefault();
 
-        insertMarkdown(media);
+        openInsertDialog(media);
       });
 
-      // 删除：同时删除服务器文件、媒体记录和关联记录
+      // 删除附件
       const deleteLink = document.createElement('a');
 
       deleteLink.className = 'delete';
@@ -469,7 +789,6 @@
             );
           }
 
-          // 服务端确认删除成功后，再更新前端状态。
           const index = uploadedMedia.findIndex(function (item) {
             return Number(item.id) === Number(media.id);
           });
@@ -965,8 +1284,6 @@
 
     /**
      * 提交前同步媒体 ID
-     *
-     * 历史附件还未加载完成时禁止提交，避免误清除附件关系。
      */
     $(document).on('submit', 'form', function (event) {
       if (!activeForm || activeForm[0] !== this) {

@@ -64,6 +64,30 @@ export default class MomentRenderer {
     const renderer = new this.marked.Renderer();
     const config = this.config;
 
+    /**
+     * 判断 Token 是否为图片，或只包含图片的链接。
+     */
+    const isImageToken = (token) => {
+      if (token.type === 'image') {
+        return true;
+      }
+
+      return (
+        token.type === 'link' &&
+        token.tokens?.some((child) => child.type === 'image')
+      );
+    };
+
+    /**
+     * 判断 Token 是否只是空白字符。
+     */
+    const isWhitespaceToken = (token) => {
+      return (
+        token.type === 'text' &&
+        /^\s*$/.test(token.text || '')
+      );
+    };
+
     renderer.link = function (token) {
       // 网易云音乐
       if (
@@ -129,6 +153,103 @@ export default class MomentRenderer {
         : token.text;
 
       return `<a href="${token.href}" target="_blank" rel="noopener noreferrer">${inner}</a>`;
+    };
+
+    /**
+     * 图片仍然使用 Marked 默认 Renderer。
+     *
+     * 由 paragraph 统一负责图片容器，
+     * 避免在行内解析时直接插入块级 div。
+     */
+    renderer.image = function () {
+      return false;
+    };
+
+    /**
+     * 自定义段落渲染。
+     *
+     * 将图片从文字段落中分离，
+     * 连续图片统一放进一个 moment-media。
+     */
+    renderer.paragraph = function ({ tokens }) {
+      const result = [];
+      let textTokens = [];
+      let imageTokens = [];
+
+      // 输出普通文字段落
+      const flushText = () => {
+        if (textTokens.length === 0) {
+          return;
+        }
+
+        const html = this.parser.parseInline(textTokens);
+
+        if (html.trim()) {
+          result.push(`<p>${html}</p>\n`);
+        }
+
+        textTokens = [];
+      };
+
+      // 输出图片容器
+      const flushImages = () => {
+        if (imageTokens.length === 0) {
+          return;
+        }
+
+        const images = imageTokens
+          .map((token) => {
+            // 使用 Marked 默认图片解析，保留默认渲染逻辑
+            const html = this.parser.parseInline([token]);
+
+            // 为图片增加懒加载
+            return html.replace(
+              /<img\s/,
+              '<img loading="lazy" '
+            );
+          });
+
+        // 根据图片数量添加布局 class
+        let mediaClass = '';
+
+        if (images.length === 1) {
+          mediaClass = ' one';
+        } else if (images.length === 2) {
+          mediaClass = ' two';
+        } else if (images.length === 4) {
+          mediaClass = ' four';
+        }
+
+        result.push(
+          `<div class="moment-media${mediaClass}">\n${images.join('\n')}\n</div>\n`
+        );
+
+        imageTokens = [];
+      };
+
+      tokens.forEach((token) => {
+        if (isImageToken(token)) {
+          flushText();
+          imageTokens.push(token);
+          return;
+        }
+
+        // 图片之间的换行和空白不打断媒体分组
+        if (
+          imageTokens.length > 0 &&
+          isWhitespaceToken(token)
+        ) {
+          return;
+        }
+
+        flushImages();
+        textTokens.push(token);
+      });
+
+      flushImages();
+      flushText();
+
+      return result.join('');
     };
 
     this.marked.use({ renderer });

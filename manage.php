@@ -326,6 +326,7 @@ window.MomentsConfig = {
 
             textarea.focus();
 
+            // 取消编辑
             $('.cancel', edit).click(function () {
                 var editRow = $(this).parents('tr');
 
@@ -340,6 +341,7 @@ window.MomentsConfig = {
                 editRow.remove();
             });
 
+            // 保存编辑
             $('form', edit).submit(function () {
                 var form = $(this),
                     editRow = form.parents('tr'),
@@ -378,14 +380,17 @@ window.MomentsConfig = {
                 });
 
                 oldTr.show();
-                editRow.remove();
 
-                // 保存后切回新建动态编辑器。
+                // 保存后先切回新建动态编辑器。
+                // activate() 会把唯一的上传面板移动回新建表单。
                 var createTextarea = $('textarea[name="content"]').first();
 
                 if (window.MomentsUpload && createTextarea.length) {
                     window.MomentsUpload.activate(createTextarea[0], 0);
                 }
+
+                // 最后才删除编辑行，避免上传面板跟着编辑行一起被删除。
+                editRow.remove();
 
                 return false;
             });
